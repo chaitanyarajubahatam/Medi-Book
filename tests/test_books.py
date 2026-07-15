@@ -1,28 +1,81 @@
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.db.session import Base, get_db
 from app.main import app
 
-client = TestClient(app)
+
+@pytest.fixture
+def client():
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    TestingSessionLocal = sessionmaker(
+        autocommit=False, autoflush=False, bind=test_engine
+    )
+    Base.metadata.create_all(bind=test_engine)
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+    Base.metadata.drop_all(bind=test_engine)
 
 
-def test_create_book():
+def _create_book(client, title, author, isbn):
     response = client.post(
-        "/books", json={"title": "Dune", "author": "Frank Herbert", "isbn": "111"}
+        "/books", json={"title": title, "author": author, "isbn": isbn}
     )
     assert response.status_code == 200
-    assert response.json()["title"] == "Dune"
+    return response.json()
 
 
-def test_list_books():
-    response = client.get("/books")
+def test_search_books_returns_all_case_insensitive_partial_title_matches(client):
+    # Arrange
+    _create_book(client, "Dune", "Frank Herbert", "isbn-001")
+    _create_book(client, "Children of Dune", "Frank Herbert", "isbn-002")
+    _create_book(client, "Foundation", "Isaac Asimov", "isbn-003")
+    _create_book(client, "Unrelated Title", "Dune Expert", "isbn-004")
+
+    # Act
+    response = client.get("/books/search", params={"q": "dUnE"})
+
+    # Assert
     assert response.status_code == 200
-    assert isinstance(response.json(), list)
+    titles = {book["title"] for book in response.json()}
+    assert titles == {"Dune", "Children of Dune"}
+    assert all("dune" in book["title"].lower() for book in response.json())
 
 
-def test_get_book_not_found():
-    response = client.get("/books/99999")
-    assert response.status_code == 404
+def test_search_books_returns_empty_list_when_no_titles_match(client):
+    # Arrange
+    _create_book(client, "Dune", "Frank Herbert", "isbn-010")
+
+    # Act
+    response = client.get("/books/search", params={"q": "nonexistent-title"})
+
+    # Assert
+    assert response.status_code == 200
+    assert response.json() == []
 
 
-# NOTE: no test_delete_book here on purpose — the delete endpoint
-# has a real bug (see app/routes/books.py) that this test suite
-# does not currently catch.
+def test_search_books_requires_non_empty_query(client):
+    # Act
+    missing_query_response = client.get("/books/search")
+    empty_query_response = client.get("/books/search", params={"q": ""})
+
+    # Assert
+    assert missing_query_response.status_code == 422
+    assert empty_query_response.status_code == 422

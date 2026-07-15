@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -20,6 +20,11 @@ def create_book(book: BookCreate, db: Session = Depends(get_db)):
 @router.get("", response_model=list[BookRead])
 def list_books(db: Session = Depends(get_db)):
     return db.query(Book).all()
+
+
+@router.get("/search", response_model=list[BookRead])
+def search_books(q: str = Query(..., min_length=1), db: Session = Depends(get_db)):
+    return db.query(Book).filter(Book.title.ilike(f"%{q}%")).all()
 
 
 @router.get("/{book_id}", response_model=BookRead)

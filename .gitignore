@@ -5,3 +5,5 @@ venv/
 *.db
 .pytest_cache/
 .env
+.meta.json
+.onboarding_reports/
