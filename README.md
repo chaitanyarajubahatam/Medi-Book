@@ -18,3 +18,6 @@ uvicorn app.main:app --reload
 ```bash
 pytest
 ```
+
+## CI
+The automated test workflow installs `requirements.txt` before running `pytest`.
